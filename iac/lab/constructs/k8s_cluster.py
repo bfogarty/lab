@@ -13,11 +13,15 @@ class KubernetesCluster(Construct):
     Sized to the former PAYG free tier allowance of 4 OCPU and 24 GB RAM.
     """
 
-    CONTROL_PLANE_VERSION = "v1.30.10"
-    WORKER_NODE_VERSION = "v1.30.10"
+    # OKE only allows control plane upgrades of one minor version at a time, and
+    # workers may lag the control plane by at most three minor versions.
+    # upgrade the live cluster out-of-band, then update these to match.
+    CONTROL_PLANE_VERSION = "v1.36.1"
+    WORKER_NODE_VERSION = "v1.36.1"
 
     # control upgrades to workers by pinning the image
-    PINNED_WORKER_IMAGE = "ocid1.image.oc1.iad.aaaaaaaalyoeitqqpnuh5amzx7sfcw7ffz4m2xmmvqysnvjoekm676pmbbyq"
+    # Oracle-Linux-8.10-aarch64-2026.07.20-0-OKE-1.36.1-1578
+    PINNED_WORKER_IMAGE = "ocid1.image.oc1.iad.aaaaaaaa27oi5pikg5t3iqqvstrgbsxat7yfkl2gk5jw6vp2eogpng77caxq"
 
     def __init__(
         self,
@@ -65,6 +69,14 @@ class KubernetesCluster(Construct):
                     "memory": 12,
                     "boot_volume_size": 50,
                     "kubernetes_version": KubernetesCluster.WORKER_NODE_VERSION,
+                    # node_cycling_* is deliberately not set. OKE restricts node
+                    # pool cycling to Enhanced clusters, which are not free.
+                    # changing the pinned image or kubernetes_version only
+                    # affects new nodes. existing nodes must be cycled one at a
+                    # time; OKE cordons and drains each before deleting it:
+                    #   oci ce node-pool delete-node --node-pool-id <pool-ocid> \
+                    #     --node-id <node-ocid> --is-decrement-size false
+                    # then wait for the replacement to reach Ready before the next.
                 },
             },
             allow_rules_public_lb=public_load_balancer_rules,
