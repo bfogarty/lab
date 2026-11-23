@@ -7,7 +7,7 @@ from lab.charts import (
     CertManager,
     GrafanaAlloy,
     GrafanaAlloyCrd,
-    IngressNginx,
+    NginxIngressController,
     Tailscale,
     CloudflareAcmeIssuer,
 )
@@ -21,7 +21,7 @@ class OkeCluster(BaseCluster):
         ##
         ## Cluster Services
         ##
-        IngressNginx(app, "ingress-nginx", config.ingress)
+        NginxIngressController(app, "nginx-ingress", config.ingress)
         CloudflareExternalDns(
             app, "cloudflare-external-dns", config=config.cloudflare_dns
         )
@@ -44,5 +44,5 @@ class OkeCluster(BaseCluster):
             "bitwarden",
             config=config.bitwarden,
             cluster_issuer_name=issuer.cluster_issuer_name,
-            ingress_class_name=IngressNginx.INGRESS_CLASS_NAME,
+            ingress_class_name=NginxIngressController.INGRESS_CLASS_NAME,
         )

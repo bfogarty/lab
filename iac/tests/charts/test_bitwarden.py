@@ -2,6 +2,7 @@ import re
 from collections.abc import Generator
 from typing import Any
 from lab.charts.bitwarden import Bitwarden
+from lab.charts.nginx_ingress_controller import NginxIngressController
 from pydantic import SecretStr
 import pytest
 import cdk8s
@@ -154,7 +155,7 @@ class TestBitwarden:
 
     def test_ingress_admin_deny_all(self, ingress: dict[str, Any]) -> None:
         assert {
-            "nginx.ingress.kubernetes.io/server-snippet": "location /admin { deny all; }"
+            NginxIngressController.SERVER_SNIPPET_ANNOTATION: "location /admin { deny all; }"
         }.items() <= ingress["metadata"]["annotations"].items()
 
     def test_ingress_classs(self, ingress: dict[str, Any]) -> None:
