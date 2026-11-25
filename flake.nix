@@ -68,6 +68,9 @@
               # (lab/charts/grafana.py) with helm.
               cdk8s-cli
               pkgs.kubernetes-helm
+
+              # `labcli oke upgrade` drives the OKE API through it.
+              pkgs.oci-cli
             ];
           };
         }
