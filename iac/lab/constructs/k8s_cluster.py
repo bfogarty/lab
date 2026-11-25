@@ -17,12 +17,12 @@ class KubernetesCluster(Construct):
     # workers may lag the control plane by at most three minor versions.
     # after changing these or the image, run `labcli oke upgrade` to step the
     # live cluster there, then apply.
-    CONTROL_PLANE_VERSION = "v1.36.1"
-    WORKER_NODE_VERSION = "v1.36.1"
+    CONTROL_PLANE_VERSION = "v1.36.4"
+    WORKER_NODE_VERSION = "v1.36.4"
 
     # control upgrades to workers by pinning the image
-    # Oracle-Linux-8.10-aarch64-2026.07.20-0-OKE-1.36.1-1578
-    PINNED_WORKER_IMAGE = "ocid1.image.oc1.iad.aaaaaaaa27oi5pikg5t3iqqvstrgbsxat7yfkl2gk5jw6vp2eogpng77caxq"
+    # Oracle-Linux-8.10-aarch64-2026.10.16-0-OKE-1.36.4-2067
+    PINNED_WORKER_IMAGE = "ocid1.image.oc1.iad.aaaaaaaabh4phyvo7qveqgnbbjpyhfxithfianozeoexy63qgh67c2vxyyiq"
 
     def __init__(
         self,
