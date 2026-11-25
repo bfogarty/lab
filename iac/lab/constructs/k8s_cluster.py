@@ -32,6 +32,7 @@ class KubernetesCluster(Construct):
         oci_provider: OciProvider,
         tenancy_id: str,
         compartment_id: str,
+        control_plane_allowed_cidrs: list[str],
     ):
         super().__init__(scope, id_)
 
@@ -57,7 +58,24 @@ class KubernetesCluster(Construct):
             kubernetes_version=KubernetesCluster.CONTROL_PLANE_VERSION,
             tenancy_id=tenancy_id,
             compartment_id=compartment_id,
+            # break-glass access to the public API endpoint, so cluster access
+            # does not depend only on the tailscale operator. the module ANDs
+            # control_plane_is_public with assign_public_ip_to_control_plane
+            # (default false), and derives the NSG ingress rule for 6443 from
+            # control_plane_allowed_cidrs (default []), so all three are
+            # required for a reachable public endpoint.
+            #
+            # NOTE: enabling this on an existing private-endpoint cluster cannot
+            # be done in a single apply. the module gates a PUBLIC_ENDPOINT
+            # kube_config data source on these vars alone (not on live cluster
+            # state), so plan fails with "Target endpoint is not available"
+            # until the endpoint actually exists. enable it out-of-band first,
+            # then apply to converge:
+            #   oci ce cluster update-endpoint-config \
+            #     --cluster-id <ocid> --is-public-ip-enabled true
             control_plane_is_public=True,
+            assign_public_ip_to_control_plane=True,
+            control_plane_allowed_cidrs=control_plane_allowed_cidrs,
             create_bastion=False,
             create_operator=False,
             worker_pools={
