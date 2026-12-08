@@ -17,6 +17,9 @@ Then, install dependencies and generate imports:
 just setup
 ```
 
+`labcli sync-imports` caches generated imports in `~/.cache/lab/imports`, or
+`$XDG_CACHE_HOME/lab/imports` if set.
+
 ### Binary cache
 
 CI pushes the dev shell's builds to the public cache `https://bfogarty.cachix.org`.

@@ -1,6 +1,8 @@
 import hashlib
+import os
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
@@ -22,6 +24,17 @@ GENERATED_PACKAGE_NAME = "lab.imports"
 LOCKFILES = ("cdktf.json", "cdk8s.yaml", "poetry.lock", "../flake.lock")
 
 STAMP_FILE = ".labcli-imports-digest"
+
+# Files that record what has been generated. They're written last, which
+# ensures that a partially complete copy is not restored.
+#
+#   - STAMP_FILE: written by this command. Matches the digest if up to date.
+#   - constraints.json: written by `cdktn get`. Records the generated
+#     providers and modules, which it skips while their versions match.
+MARKER_FILES = (STAMP_FILE, "constraints.json")
+
+# How many generated imports to keep in the cache. Each is about 230 MB.
+CACHE_ENTRIES = 3
 
 
 @contextmanager
@@ -55,16 +68,87 @@ def inputs_digest(iac_dir: Path) -> str:
     return digest.hexdigest()
 
 
+def cache_dir() -> Path:
+    """
+    Returns the directory of cached imports, keyed by `inputs_digest`.
+    """
+    cache_home = os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache"
+    return Path(cache_home) / "lab" / "imports"
+
+
+def cached_entries(cache: Path) -> list[Path]:
+    """
+    Lists complete cache entries, most recently used first.
+    """
+    if not cache.is_dir():
+        return []
+    # Ignore staging directories from `store_cached`.
+    entries = [p for p in cache.iterdir() if not p.name.startswith(".tmp-")]
+    return sorted(entries, key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+def copy_from_cache(entry: Path, output: Path) -> None:
+    """
+    Replaces `output` with the cached `entry`.
+    """
+    shutil.rmtree(output, ignore_errors=True)
+    shutil.copytree(entry, output, ignore=shutil.ignore_patterns(*MARKER_FILES))
+    for name in MARKER_FILES:
+        if (entry / name).exists():
+            shutil.copy2(entry / name, output / name)
+    # Pruning uses the mtime to find the most recently used entries.
+    entry.touch()
+
+
+def store_cached(output: Path, entry: Path, keep: int) -> None:
+    """
+    Copies `output` into the cache as `entry`, then removes all but the `keep`
+    most recently used entries.
+    """
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    # Stage the copy and rename it into place, which is atomic.
+    staging = Path(tempfile.mkdtemp(prefix=".tmp-", dir=entry.parent))
+    try:
+        shutil.copytree(output, staging, dirs_exist_ok=True)
+        shutil.rmtree(entry, ignore_errors=True)
+        staging.rename(entry)
+    except OSError:
+        # Another run stored this entry first.
+        shutil.rmtree(staging, ignore_errors=True)
+        if not entry.is_dir():
+            raise
+    # copytree preserves the mtime of `output`, which may be older than other
+    # entries.
+    entry.touch()
+
+    for old in cached_entries(entry.parent)[keep:]:
+        shutil.rmtree(old, ignore_errors=True)
+
+
 def sync_imports(
     force: Annotated[
         bool,
-        typer.Option("--force", help="Regenerate even if the imports look up to date."),
+        typer.Option(
+            "--force",
+            help="Regenerate even if the imports look up to date or are cached.",
+        ),
     ] = False,
+    cache_entries: Annotated[
+        int,
+        typer.Option(
+            min=1,
+            help="How many generated imports to keep in the cache.",
+        ),
+    ] = CACHE_ENTRIES,
 ) -> None:
     """
     Generates or updates the cdktn and cdk8s `lab.imports` package.
 
-    Requires `cdktn` and `cdk8s` on PATH.
+    Copies the imports from $XDG_CACHE_HOME/lab/imports if they were generated
+    from the same pins. Otherwise, regenerates them, starting from the most
+    recently cached imports so that `cdktn get` can skip unchanged providers.
+
+    Regenerating requires `cdktn` and `cdk8s` on PATH.
     """
     output = PROJECT_DIR.joinpath(*GENERATED_PACKAGE_NAME.split("."))
     stamp = output / STAMP_FILE
@@ -74,10 +158,24 @@ def sync_imports(
         print(f"[green]Imports in {output} are up to date.[/green]")
         return
 
+    cache = cache_dir()
+    entry = cache / digest
+    if not force and entry.is_dir():
+        copy_from_cache(entry, output)
+        print(f"[green]Copied cached imports from {entry} to {output}.[/green]")
+        return
+
     for tool in ("cdktn", "cdk8s"):
         if shutil.which(tool) is None:
             print(f"[red]`{tool}` not found on PATH.[/red]")
             raise typer.Exit(1)
+
+    # Start new checkouts from the most recently cached imports. `cdktn get`
+    # skips providers that haven't changed.
+    previous = cached_entries(cache)
+    if not force and not output.exists() and previous:
+        print(f"[green]Updating cached imports from {previous[0]}.[/green]")
+        copy_from_cache(previous[0], output)
 
     # Remove stamp first, so failed/interrupted runs don't look up-to-date.
     output.mkdir(parents=True, exist_ok=True)
@@ -98,6 +196,7 @@ def sync_imports(
 
     stamp.write_text(digest)
     print(f"[green]Generated imports in {output}.[/green]")
+    store_cached(output, entry, keep=cache_entries)
 
 
 def register_sync_imports_cli(app: typer.Typer) -> None:
