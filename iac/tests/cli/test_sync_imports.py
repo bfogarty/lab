@@ -1,3 +1,4 @@
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -6,7 +7,7 @@ import pytest
 import typer
 
 from lab.cli import sync_imports as sync_module
-from lab.cli.sync_imports import STAMP_FILE, sync_imports
+from lab.cli.sync_imports import CACHE_ENTRIES, STAMP_FILE, sync_imports
 
 
 class TestSyncImports:
@@ -21,6 +22,11 @@ class TestSyncImports:
         monkeypatch.setattr(sync_module, "PROJECT_DIR", iac_dir)
         return iac_dir
 
+    @pytest.fixture(autouse=True)
+    def cache(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+        return tmp_path / "cache" / "lab" / "imports"
+
     @pytest.fixture
     def run(self, monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], Any]]:
         calls: list[tuple[list[str], Any]] = []
@@ -28,6 +34,9 @@ class TestSyncImports:
         def fake_run(command: list[str], cwd: Path, check: bool) -> None:
             assert check
             calls.append((command, cwd))
+            # Simulate generated output.
+            output = Path(command[command.index("--output") + 1])
+            (output / f"{command[0]}.py").write_text("generated")
 
         monkeypatch.setattr(sync_module.subprocess, "run", fake_run)
         monkeypatch.setattr(sync_module.shutil, "which", lambda tool: f"/bin/{tool}")
@@ -112,6 +121,141 @@ class TestSyncImports:
             sync_imports(force=True)
 
         assert not (output / STAMP_FILE).exists()
+
+    def test_new_checkouts_copy_cached_imports(
+        self, iac_dir: Path, run: list, output: Path
+    ) -> None:
+        sync_imports(force=False)
+        run.clear()
+
+        # A new checkout has no generated imports.
+        shutil.rmtree(output)
+        sync_imports(force=False)
+
+        assert run == []
+        assert (output / "cdktn.py").read_text() == "generated"
+        assert (output / "cdk8s.py").read_text() == "generated"
+        assert (output / STAMP_FILE).exists()
+
+    def test_cached_imports_replace_stale_ones(
+        self, iac_dir: Path, run: list, output: Path
+    ) -> None:
+        sync_imports(force=False)
+        cdktf = (iac_dir / "cdktf.json").read_text()
+        (iac_dir / "cdktf.json").write_text('{"terraformProviders": ["a/b@2"]}')
+        sync_imports(force=False)
+        (output / "stale.py").write_text("from a/b@2")
+        run.clear()
+
+        # Switch back to the first pins, which are still cached.
+        (iac_dir / "cdktf.json").write_text(cdktf)
+        sync_imports(force=False)
+
+        assert run == []
+        assert not (output / "stale.py").exists()
+
+    def test_force_ignores_the_cache(
+        self, iac_dir: Path, run: list, output: Path
+    ) -> None:
+        sync_imports(force=False)
+        shutil.rmtree(output)
+        run.clear()
+
+        sync_imports(force=True)
+
+        assert len(run) == 2
+
+    def test_failed_generation_is_not_cached(
+        self,
+        iac_dir: Path,
+        run: list,
+        output: Path,
+        cache: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        def failing_run(command: list[str], cwd: Path, check: bool) -> None:
+            raise subprocess.CalledProcessError(1, command)
+
+        monkeypatch.setattr(sync_module.subprocess, "run", failing_run)
+        with pytest.raises(typer.Exit):
+            sync_imports(force=False)
+
+        assert not cache.exists() or list(cache.iterdir()) == []
+
+    def test_new_checkouts_update_the_newest_cached_imports(
+        self,
+        iac_dir: Path,
+        run: list,
+        output: Path,
+        cache: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        sync_imports(force=False)
+        # Written by `cdktn get`.
+        (output / "constraints.json").write_text('{"providers": {"a/b": "1"}}')
+        sync_imports(force=True)
+        run.clear()
+
+        # Simulate a new checkout with pins that aren't cached.
+        shutil.rmtree(output)
+        (iac_dir / "poetry.lock").write_text("updated")
+        fake_run = sync_module.subprocess.run
+        constraints_seen: list[bool] = []
+
+        def recording_run(command: list[str], cwd: Path, check: bool) -> None:
+            constraints_seen.append((output / "constraints.json").exists())
+            fake_run(command, cwd, check)
+
+        monkeypatch.setattr(sync_module.subprocess, "run", recording_run)
+        sync_imports(force=False)
+
+        # cdktn must run without --force to skip unchanged providers.
+        assert [command for command, _ in run] == [
+            ["cdktn", "get", "--output", str(output)],
+            ["cdk8s", "import", "--no-save", "--output", str(output)],
+        ]
+        assert constraints_seen == [True, True]
+        digest = sync_module.inputs_digest(iac_dir)
+        assert (output / STAMP_FILE).read_text() == digest
+        assert (cache / digest).is_dir()
+
+    def test_force_starts_from_empty_imports(
+        self, iac_dir: Path, run: list, output: Path
+    ) -> None:
+        sync_imports(force=False)
+        shutil.rmtree(output)
+        (iac_dir / "poetry.lock").write_text("updated")
+
+        sync_imports(force=True)
+
+        assert sorted(p.name for p in output.iterdir()) == [
+            STAMP_FILE,
+            "cdk8s.py",
+            "cdktn.py",
+        ]
+
+    @pytest.mark.parametrize("keep", [1, 2])
+    def test_cache_entries_sets_how_many_are_kept(
+        self, iac_dir: Path, run: list, output: Path, cache: Path, keep: int
+    ) -> None:
+        for version in range(keep + 2):
+            (iac_dir / "poetry.lock").write_text(f"version {version}")
+            sync_imports(force=False, cache_entries=keep)
+
+        entries = [e.name for e in cache.iterdir()]
+        assert len(entries) == keep
+        assert sync_module.inputs_digest(iac_dir) in entries
+
+    def test_keeps_only_recent_cache_entries(
+        self, iac_dir: Path, run: list, output: Path, cache: Path
+    ) -> None:
+        for version in range(CACHE_ENTRIES + 2):
+            (iac_dir / "poetry.lock").write_text(f"version {version}")
+            sync_imports(force=False)
+
+        entries = list(cache.iterdir())
+        assert len(entries) == CACHE_ENTRIES
+        assert sync_module.inputs_digest(iac_dir) in [e.name for e in entries]
 
     def test_requires_the_clis(
         self,

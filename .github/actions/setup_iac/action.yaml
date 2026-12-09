@@ -31,17 +31,20 @@ runs:
       run: nix develop --command just install
       shell: bash
 
+    # Like the Poetry cache, persist labcli's cache (~/.cache/lab/imports)
+    # rather than its output (iac/lab/imports).
     - name: Restore cached module and provider code
       if: inputs.generate-imports == 'true'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
-        path: iac/lab/imports
+        path: ~/.cache/lab/imports
         # bust cache with same set of `LOCKFILES` as `lab.cli.sync_imports`
-        key: ${{ runner.os }}-tf-imports-${{ hashFiles('iac/cdktf.json','iac/cdk8s.yaml','iac/poetry.lock','flake.lock') }}
+        key: ${{ runner.os }}-lab-imports-${{ hashFiles('iac/cdktf.json','iac/cdk8s.yaml','iac/poetry.lock','flake.lock') }}
         restore-keys: |
-          ${{ runner.os }}-tf-imports-
+          ${{ runner.os }}-lab-imports-
 
     - name: Generate module and provider code
       if: inputs.generate-imports == 'true'
-      run: nix develop --command just sync-imports
+      # Keep only the current imports, removing any restored partial hits.
+      run: nix develop --command just sync-imports --cache-entries 1
       shell: bash
