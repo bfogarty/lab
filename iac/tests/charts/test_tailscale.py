@@ -42,6 +42,21 @@ class TestTailscaleDefault:
     def test_includes_operator_manifest(self, chart: list[Any]) -> None:
         assert get_resource(chart, "Deployment", "operator")
 
+    def test_operator_image_pinned(self, chart: list[Any]) -> None:
+        deployment = get_resource(chart, "Deployment", "operator")
+        container = deployment["spec"]["template"]["spec"]["containers"][0]
+        assert (
+            f"docker.io/tailscale/k8s-operator:v{Tailscale.OPERATOR_VERSION}"
+            == container["image"]
+        )
+
+    def test_proxy_image_pinned(self, chart: list[Any]) -> None:
+        deployment = get_resource(chart, "Deployment", "operator")
+        assert {
+            "name": "PROXY_IMAGE",
+            "value": f"docker.io/tailscale/tailscale:v{Tailscale.OPERATOR_VERSION}",
+        } in get_default_container_env(deployment)
+
     def test_oauth_secret(self, chart: list[Any]) -> None:
         secret = get_resource(chart, "Secret", "operator-oauth")
         assert CLIENT_ID == secret["stringData"]["client_id"]
@@ -53,6 +68,33 @@ class TestTailscaleDefault:
 
     def test_default_no_api_proxy_rbac(self, chart: list[Any]) -> None:
         assert get_resource(chart, "ClusterRoleBinding", "tailscale-auth-proxy") is None
+
+    def test_default_operator_hostname_is_upstream(self, chart: list[Any]) -> None:
+        deployment = get_resource(chart, "Deployment", "operator")
+        assert {
+            "name": "OPERATOR_HOSTNAME",
+            "value": "tailscale-operator",
+        } in get_default_container_env(deployment)
+
+
+class TestTailscaleOperatorHostname:
+    def test_operator_hostname_overrides_upstream(self) -> None:
+        chart = Tailscale(
+            cdk8s.Testing.app(),
+            "tailscale",
+            config=TailscaleConfig(
+                client_id=CLIENT_ID,
+                client_secret=SecretStr(CLIENT_SECRET),
+                operator_hostname="k8s-operator-test",
+            ),
+        ).to_json()
+
+        deployment = get_resource(chart, "Deployment", "operator")
+        assert [{"name": "OPERATOR_HOSTNAME", "value": "k8s-operator-test"}] == [
+            e
+            for e in get_default_container_env(deployment)
+            if e["name"] == "OPERATOR_HOSTNAME"
+        ]
 
 
 class TestTailscaleApiProxyEnabled:
