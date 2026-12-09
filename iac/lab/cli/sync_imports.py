@@ -28,12 +28,18 @@ STAMP_FILE = ".labcli-imports-digest"
 # Files that record what has been generated. They're written last, which
 # ensures that a partially complete copy is not restored.
 #
-#   - STAMP_FILE: written by this command. Matches the digest if up to date.
-#   - constraints.json: written by `cdktn get`. Records the generated
-#     providers and modules, which it skips while their versions match.
+#   - STAMP_FILE: written by this command. Holds the digest of the lockfiles
+#     that the imports were generated from, to enable skipping if the inputs
+#     are unchanged.
+#   - constraints.json: written by `cdktn get`. Records the versions of the
+#     modules, providers, cdktn, and Terraform. `cdktn get` skips each
+#     provider or module whose version is unchanged, if cdktn and Terraform
+#     are also unchanged.
 MARKER_FILES = (STAMP_FILE, "constraints.json")
 
-# How many generated imports to keep in the cache. Each is about 230 MB.
+# How many generated imports to keep in the cache. Each is about 230MB. The
+# cache is keyed by the digest of the lockfiles. Keeping more than one lets
+# checkouts on branches with different pins each find an exact match.
 CACHE_ENTRIES = 3
 
 
@@ -96,7 +102,7 @@ def copy_from_cache(entry: Path, output: Path) -> None:
     for name in MARKER_FILES:
         if (entry / name).exists():
             shutil.copy2(entry / name, output / name)
-    # Pruning uses the mtime to find the most recently used entries.
+    # Mark as the most recently used.
     entry.touch()
 
 
@@ -117,8 +123,7 @@ def store_cached(output: Path, entry: Path, keep: int) -> None:
         shutil.rmtree(staging, ignore_errors=True)
         if not entry.is_dir():
             raise
-    # copytree preserves the mtime of `output`, which may be older than other
-    # entries.
+    # Mark as the most recently used.
     entry.touch()
 
     for old in cached_entries(entry.parent)[keep:]:
