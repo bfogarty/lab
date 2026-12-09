@@ -1,9 +1,11 @@
+import ctypes
 import hashlib
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
@@ -92,15 +94,51 @@ def cached_entries(cache: Path) -> list[Path]:
     return sorted(entries, key=lambda path: path.stat().st_mtime, reverse=True)
 
 
+# On Linux, `shutil.copy2` already clones where the filesystem supports it
+# (e.g. btrfs, XFS), through copy_file_range(2). On macOS it uses fcopyfile(3),
+# which can't clone. clonefile(2) clones on APFS, but the standard library
+# doesn't wrap it, so it must be called through ctypes.
+_clonefile: Callable[[bytes, bytes, int], int] | None = None
+if sys.platform == "darwin":
+    _clonefile = ctypes.CDLL(None).clonefile
+    _clonefile.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint32)
+    _clonefile.restype = ctypes.c_int
+
+
+type StrPath = str | os.PathLike[str]
+
+
+def clone_file(src: StrPath, dst: StrPath) -> StrPath:
+    """
+    Copies `src` to `dst` as a copy-on-write clone, falling back to a full copy
+    if the filesystem can't clone it. (e.g. ext4, or across filesystems)
+
+    A drop-in replacement for `shutil.copy2`, e.g. in `shutil.copytree`.
+    """
+    # `_clonefile` is only set on macOS. It returns 0 on success.
+    if (
+        _clonefile is not None
+        and _clonefile(os.fsencode(src), os.fsencode(dst), 0) == 0
+    ):
+        return dst
+    # Not on macOS, or clonefile(2) failed.
+    return shutil.copy2(src, dst)
+
+
 def copy_from_cache(entry: Path, output: Path) -> None:
     """
     Replaces `output` with the cached `entry`.
     """
     shutil.rmtree(output, ignore_errors=True)
-    shutil.copytree(entry, output, ignore=shutil.ignore_patterns(*MARKER_FILES))
+    shutil.copytree(
+        entry,
+        output,
+        ignore=shutil.ignore_patterns(*MARKER_FILES),
+        copy_function=clone_file,
+    )
     for name in MARKER_FILES:
         if (entry / name).exists():
-            shutil.copy2(entry / name, output / name)
+            clone_file(entry / name, output / name)
     # Mark as the most recently used.
     entry.touch()
 
@@ -114,7 +152,7 @@ def store_cached(output: Path, entry: Path, keep: int) -> None:
     # Stage the copy and rename it into place, which is atomic.
     staging = Path(tempfile.mkdtemp(prefix=".tmp-", dir=entry.parent))
     try:
-        shutil.copytree(output, staging, dirs_exist_ok=True)
+        shutil.copytree(output, staging, dirs_exist_ok=True, copy_function=clone_file)
         shutil.rmtree(entry, ignore_errors=True)
         staging.rename(entry)
     except OSError:
@@ -149,8 +187,10 @@ def sync_imports(
     Generates or updates the cdktn and cdk8s `lab.imports` package.
 
     Copies the imports from $XDG_CACHE_HOME/lab/imports if they were generated
-    from the same pins. Otherwise, regenerates them, starting from the most
-    recently cached imports so that `cdktn get` can skip unchanged providers.
+    from the same pins. Copies are copy-on-write clones where the filesystem
+    supports them (APFS, btrfs, XFS), so they share disk space with the cache.
+    Otherwise, regenerates them, starting from the most recently cached imports
+    so that `cdktn get` can skip unchanged providers.
 
     Regenerating requires `cdktn` and `cdk8s` on PATH.
     """

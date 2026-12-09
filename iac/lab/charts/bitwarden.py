@@ -7,7 +7,8 @@ from lab.libs.config import BitwardenConfig
 
 
 class Bitwarden(Chart):
-    VERSION = "1.35.4"
+    VERSION = "1.37.5"
+    IMAGE = f"docker.io/vaultwarden/server:{VERSION}"
 
     def __init__(
         self,
@@ -73,7 +74,7 @@ class Bitwarden(Chart):
         )
 
         main_container = deployment.add_container(
-            image=f"vaultwarden/server:{Bitwarden.VERSION}",
+            image=Bitwarden.IMAGE,
             resources=kplus.ContainerResources(
                 cpu=None,
                 memory=None,
@@ -115,5 +116,17 @@ class Bitwarden(Chart):
             "location /admin { deny all; }",
         )
         ing.add_tls(
-            [kplus.IngressTls(hosts=[host], secret=kplus.Secret(self, f"{id_}-tls"))]
+            [
+                kplus.IngressTls(
+                    hosts=[host],
+                    # reference only: cert-manager creates and owns this secret.
+                    # emitting it here (e.g. kplus.Secret(...)) would put an
+                    # empty Opaque secret in the manifest. a secret's type is
+                    # immutable, so if that is applied first cert-manager cannot
+                    # store its kubernetes.io/tls certificate there.
+                    secret=kplus.Secret.from_secret_name(
+                        self, f"{id_}-tls", "bitwarden-tls"
+                    ),
+                )
+            ]
         )

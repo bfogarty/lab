@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -7,7 +8,60 @@ import pytest
 import typer
 
 from lab.cli import sync_imports as sync_module
-from lab.cli.sync_imports import CACHE_ENTRIES, STAMP_FILE, sync_imports
+from lab.cli.sync_imports import CACHE_ENTRIES, STAMP_FILE, clone_file, sync_imports
+
+
+class TestCloneFile:
+    @pytest.fixture
+    def src(self, tmp_path: Path) -> Path:
+        src = tmp_path / "src.py"
+        src.write_text("generated")
+        src.chmod(0o640)
+        os.utime(src, (1_000_000, 1_000_000))
+        return src
+
+    def assert_copied(self, src: Path, dst: Path) -> None:
+        assert dst.read_text() == "generated"
+        assert dst.stat().st_mode == src.stat().st_mode
+        assert dst.stat().st_mtime == src.stat().st_mtime
+        assert dst.stat().st_ino != src.stat().st_ino
+
+    def test_copies_contents_and_metadata(self, src: Path, tmp_path: Path) -> None:
+        dst = tmp_path / "dst.py"
+
+        assert clone_file(src, dst) == dst
+
+        self.assert_copied(src, dst)
+
+    def test_writing_the_copy_leaves_the_source(
+        self, src: Path, tmp_path: Path
+    ) -> None:
+        dst = tmp_path / "dst.py"
+        clone_file(src, dst)
+
+        with dst.open("r+") as f:
+            f.write("rewritten")
+
+        assert src.read_text() == "generated"
+
+    def test_overwrites_an_existing_file(self, src: Path, tmp_path: Path) -> None:
+        dst = tmp_path / "dst.py"
+        dst.write_text("stale")
+
+        clone_file(src, dst)
+
+        self.assert_copied(src, dst)
+
+    def test_falls_back_to_copying(
+        self, src: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # clonefile(2) returns -1 on failure.
+        monkeypatch.setattr(sync_module, "_clonefile", lambda src, dst, flags: -1)
+        dst = tmp_path / "dst.py"
+
+        clone_file(src, dst)
+
+        self.assert_copied(src, dst)
 
 
 class TestSyncImports:
