@@ -146,8 +146,8 @@ class TestSyncImports:
 
         assert len(run) == 2
 
-    @pytest.mark.parametrize("lockfile", ["poetry.lock", "../flake.lock"])
-    def test_regenerates_when_a_tool_version_changes(
+    @pytest.mark.parametrize("lockfile", ["cdk8s.yaml", "../flake.lock"])
+    def test_regenerates_when_a_lockfile_changes(
         self, iac_dir: Path, run: list, output: Path, lockfile: str
     ) -> None:
         sync_imports(force=False)
@@ -157,6 +157,18 @@ class TestSyncImports:
         sync_imports(force=False)
 
         assert len(run) == 2
+
+    def test_skips_when_only_python_libraries_change(
+        self, iac_dir: Path, run: list, output: Path
+    ) -> None:
+        sync_imports(force=False)
+        run.clear()
+
+        # The CLIs generate against their bundled libraries, not these.
+        (iac_dir / "poetry.lock").write_text('[[package]]\nname = "cdktn"\n# bumped')
+        sync_imports(force=False)
+
+        assert run == []
 
     def test_failed_generation_leaves_no_stamp(
         self,
@@ -252,7 +264,7 @@ class TestSyncImports:
 
         # Simulate a new checkout with pins that aren't cached.
         shutil.rmtree(output)
-        (iac_dir / "poetry.lock").write_text("updated")
+        (iac_dir / "../flake.lock").write_text("updated")
         fake_run = sync_module.subprocess.run
         constraints_seen: list[bool] = []
 
@@ -278,7 +290,7 @@ class TestSyncImports:
     ) -> None:
         sync_imports(force=False)
         shutil.rmtree(output)
-        (iac_dir / "poetry.lock").write_text("updated")
+        (iac_dir / "../flake.lock").write_text("updated")
 
         sync_imports(force=True)
 
@@ -293,7 +305,7 @@ class TestSyncImports:
         self, iac_dir: Path, run: list, output: Path, cache: Path, keep: int
     ) -> None:
         for version in range(keep + 2):
-            (iac_dir / "poetry.lock").write_text(f"version {version}")
+            (iac_dir / "../flake.lock").write_text(f"version {version}")
             sync_imports(force=False, cache_entries=keep)
 
         entries = [e.name for e in cache.iterdir()]
@@ -304,7 +316,7 @@ class TestSyncImports:
         self, iac_dir: Path, run: list, output: Path, cache: Path
     ) -> None:
         for version in range(CACHE_ENTRIES + 2):
-            (iac_dir / "poetry.lock").write_text(f"version {version}")
+            (iac_dir / "../flake.lock").write_text(f"version {version}")
             sync_imports(force=False)
 
         entries = list(cache.iterdir())

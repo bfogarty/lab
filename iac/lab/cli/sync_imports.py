@@ -21,9 +21,8 @@ GENERATED_PACKAGE_NAME = "lab.imports"
 #
 #   - cdk8s.yaml: kubernetes imports
 #   - cdktf.json: terraform providers and modules
-#   - poetry.lock: cdktn and cdk8s library versions
 #   - ../flake.lock: cdktn and cdk8s CLI versions
-LOCKFILES = ("cdktf.json", "cdk8s.yaml", "poetry.lock", "../flake.lock")
+LOCKFILES = ("cdktf.json", "cdk8s.yaml", "../flake.lock")
 
 STAMP_FILE = ".labcli-imports-digest"
 

@@ -39,7 +39,7 @@ runs:
       with:
         path: ~/.cache/lab/imports
         # bust cache with same set of `LOCKFILES` as `lab.cli.sync_imports`
-        key: ${{ runner.os }}-lab-imports-${{ hashFiles('iac/cdktf.json','iac/cdk8s.yaml','iac/poetry.lock','flake.lock') }}
+        key: ${{ runner.os }}-lab-imports-${{ hashFiles('iac/cdktf.json','iac/cdk8s.yaml','flake.lock') }}
         restore-keys: |
           ${{ runner.os }}-lab-imports-
 
