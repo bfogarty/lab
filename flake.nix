@@ -60,8 +60,7 @@
               pkgs.pyright
               pkgs.nodejs_24
 
-              # cdktn, for the Terraform stacks. Keep `cdktn` in
-              # iac/pyproject.toml in sync with cdktn-cli's minor version.
+              # cdktn, for the Terraform stacks.
               pkgs.terraform
               pkgs.cdktn-cli
 
