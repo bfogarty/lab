@@ -62,8 +62,8 @@
 
               # cdktn, for the Terraform stacks. Keep `cdktn` in
               # iac/pyproject.toml in sync with cdktn-cli's minor version, and
-              # `cdk8s` with the cdk8s library bundled in cdk8s-cli.
-              # iac/tests/test_imports.py checks both.
+              # `cdk8s` with the major version of the cdk8s library bundled in
+              # cdk8s-cli. iac/tests/test_imports.py checks both.
               pkgs.terraform
               pkgs.cdktn-cli
 

@@ -25,8 +25,15 @@ def compiled_against(assembly: Path) -> dict[str, str]:
     raise AssertionError(f"{assembly} has no package.json")
 
 
-def minor(version: str) -> tuple[str, ...]:
-    return tuple(version.split(".")[:2])
+def caret_series(version: str) -> tuple[str, ...]:
+    """
+    Returns the part of `version` that a caret (`^`) range holds fixed: the
+    major version, or the minor version below 1.0. jsii libraries declare their
+    dependencies with caret ranges, e.g. `cdk8s-plus-29` requires
+    `cdk8s>=2.68.11,<3.0.0`.
+    """
+    major, minor, *_ = version.split(".")
+    return (major,) if major != "0" else (major, minor)
 
 
 class TestImports:
@@ -41,9 +48,9 @@ class TestImports:
         # be compatible with the libraries it was compiled against.
         for name, generated in compiled_against(assembly).items():
             installed = version(name)
-            assert minor(installed) == minor(generated), (
+            assert caret_series(installed) == caret_series(generated), (
                 f"{assembly.name} was generated against {name} {generated}, "
                 f"but {name} {installed} is installed. Keep {name} in "
-                "pyproject.toml on the minor version bundled with the CLI "
-                "in flake.lock."
+                "pyproject.toml compatible with the version bundled with the "
+                "CLI in flake.lock."
             )
