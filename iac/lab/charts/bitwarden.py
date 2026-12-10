@@ -3,6 +3,7 @@ from constructs import Construct
 from cdk8s import ApiObjectMetadata, Chart, Size
 
 import cdk8s_plus_29 as kplus
+from lab.charts.nginx_ingress_controller import NginxIngressController
 from lab.libs.config import BitwardenConfig
 
 
@@ -112,7 +113,7 @@ class Bitwarden(Chart):
             cluster_issuer_name,
         )
         ing.metadata.add_annotation(
-            "nginx.ingress.kubernetes.io/server-snippet",
+            NginxIngressController.SERVER_SNIPPET_ANNOTATION,
             "location /admin { deny all; }",
         )
         ing.add_tls(
