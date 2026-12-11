@@ -25,6 +25,15 @@ class Lab(TerraformStack):
 
         alerts_email = TerraformVariable(self, "alerts_email", type="string")
 
+        # no default: the allowlist is deployment-specific, and a default that
+        # works everywhere would be too permissive. plan fails until it is set.
+        control_plane_allowed_cidrs = TerraformVariable(
+            self,
+            "control_plane_allowed_cidrs",
+            type="list(string)",
+            description="Source CIDRs allowed to reach the public Kubernetes API endpoint",
+        )
+
         oci = OciProvider(
             self,
             "oci",
@@ -61,4 +70,5 @@ class Lab(TerraformStack):
             oci_provider=oci,
             tenancy_id=tenancy_ocid.string_value,
             compartment_id=lab.compartment_id,
+            control_plane_allowed_cidrs=control_plane_allowed_cidrs.list_value,
         )
