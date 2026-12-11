@@ -15,7 +15,8 @@ class KubernetesCluster(Construct):
 
     # OKE only allows control plane upgrades of one minor version at a time, and
     # workers may lag the control plane by at most three minor versions.
-    # upgrade the live cluster out-of-band, then update these to match.
+    # after changing these or the image, run `labcli oke upgrade` to step the
+    # live cluster there, then apply.
     CONTROL_PLANE_VERSION = "v1.36.1"
     WORKER_NODE_VERSION = "v1.36.1"
 
@@ -90,11 +91,8 @@ class KubernetesCluster(Construct):
                     # node_cycling_* is deliberately not set. OKE restricts node
                     # pool cycling to Enhanced clusters, which are not free.
                     # changing the pinned image or kubernetes_version only
-                    # affects new nodes. existing nodes must be cycled one at a
-                    # time; OKE cordons and drains each before deleting it:
-                    #   oci ce node-pool delete-node --node-pool-id <pool-ocid> \
-                    #     --node-id <node-ocid> --is-decrement-size false
-                    # then wait for the replacement to reach Ready before the next.
+                    # affects new nodes. `labcli oke upgrade` cycles existing
+                    # nodes one at a time.
                 },
             },
             allow_rules_public_lb=public_load_balancer_rules,
